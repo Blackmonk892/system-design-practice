@@ -2,7 +2,7 @@ import Redis from "ioredis";
 
 export function createRedisClient({
   url = process.env.REDIS_URL || "redis://127.0.0.1:6379",
-  commandTimeoutMs = 250,
+  commandTimeoutMs = Number(process.env.REDIS_COMMAND_TIMEOUT_MS || 1500),
   connectTimeoutMs = 2000,
   lazyConnect = false,
 } = {}) {
