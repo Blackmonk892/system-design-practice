@@ -20,12 +20,38 @@ export function buildApp({
   refillRate = 2,
   windowMs = 5000,
   defaultAlgorithm = "token-bucket",
+  failurePolicy = "fail-closed",
+  instanceId = "instance-1",
   clock = () => Date.now(),
   trustedProxies = ["127.0.0.1", "::1"],
   enableDebugRoutes = true,
   logger = false,
 } = {}) {
   const app = Fastify({ logger });
+
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("Access-Control-Allow-Origin", "*");
+    reply.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    reply.header(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, x-api-key, x-algorithm",
+    );
+    reply.header(
+      "Access-Control-Expose-Headers",
+      "X-Instance-Id, X-RateLimit-Backend, X-RateLimit-Algorithm, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Cost, X-Queue-Wait-Seconds, X-RateLimit-Degraded, X-RateLimit-Policy, Retry-After",
+    );
+    if (request.method === "OPTIONS") {
+      return reply.code(204).send();
+    }
+  });
+
+  const metrics = {
+    allowed200: 0,
+    throttled429: 0,
+    backendErrors: 0,
+    failOpenAllowed: 0,
+    failClosedRejected: 0,
+  };
 
   const limiterRegistry =
     backend === "redis"
@@ -45,6 +71,9 @@ export function buildApp({
       trustedProxies,
       defaultCost: 1,
       defaultAlgorithm,
+      failurePolicy,
+      instanceId,
+      metrics,
     }),
   );
 
@@ -61,14 +90,20 @@ export function buildApp({
           const redisHealth = await checkRedisHealth(redisClient);
           return {
             status: redisHealth.healthy ? "ok" : "degraded",
+            instanceId,
             backend: "redis",
+            failurePolicy,
             redis: redisHealth,
+            metrics,
             supportedAlgorithms: limiterRegistry.supportedAlgorithms,
           };
         } catch (err) {
           return reply.code(503).send({
             status: "degraded",
+            instanceId,
             backend: "redis",
+            failurePolicy,
+            metrics,
             error: err.message,
           });
         }
@@ -76,7 +111,10 @@ export function buildApp({
 
       return {
         status: "ok",
+        instanceId,
         backend: "memory",
+        failurePolicy,
+        metrics,
         supportedAlgorithms: limiterRegistry.supportedAlgorithms,
         timestamp: new Date(clock()).toISOString(),
       };
@@ -88,6 +126,7 @@ export function buildApp({
     { config: { rateLimitCost: 1 } },
     async (request) => ({
       ok: true,
+      instanceId,
       endpoint: "/api/resource",
       backend,
       algorithm: request.limiterAlgorithm,
@@ -101,6 +140,7 @@ export function buildApp({
     { config: { rateLimitCost: 5 } },
     async (request) => ({
       ok: true,
+      instanceId,
       endpoint: "/api/expensive",
       backend,
       algorithm: request.limiterAlgorithm,
@@ -131,6 +171,7 @@ export function buildApp({
           const identity = extractClientIdentity(request, { trustedProxies });
           const state = await limiter.peek(`${requestedAlgo}:${identity.key}`);
           return {
+            instanceId,
             backend,
             algorithm: requestedAlgo,
             identity: identity.label,
@@ -149,5 +190,5 @@ export function buildApp({
     );
   }
 
-  return { app, limiterRegistry };
+  return { app, limiterRegistry, metrics };
 }

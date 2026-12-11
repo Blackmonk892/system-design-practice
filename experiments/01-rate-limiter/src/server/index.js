@@ -3,7 +3,9 @@ import { createRedisClient, closeRedisClient } from "../redis/client.js";
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
+const INSTANCE_ID = process.env.INSTANCE_ID || `api-${PORT}`;
 const BACKEND = process.env.LIMITER_BACKEND || "memory";
+const FAILURE_POLICY = process.env.FAILURE_POLICY || "fail-closed";
 const CAPACITY = Number(process.env.RATE_LIMIT_CAPACITY || 10);
 const REFILL_RATE = Number(process.env.RATE_LIMIT_REFILL_RATE || 2);
 const WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS || 5000);
@@ -20,6 +22,8 @@ const { app } = buildApp({
   capacity: CAPACITY,
   refillRate: REFILL_RATE,
   windowMs: WINDOW_MS,
+  failurePolicy: FAILURE_POLICY,
+  instanceId: INSTANCE_ID,
   trustedProxies: TRUSTED_PROXIES,
   enableDebugRoutes: process.env.NODE_ENV !== "production",
   logger: {
@@ -28,7 +32,10 @@ const { app } = buildApp({
 });
 
 async function shutdown(signal) {
-  app.log.info({ signal }, "shutting down Fastify server gracefully");
+  app.log.info(
+    { signal, instanceId: INSTANCE_ID },
+    "shutting down Fastify server gracefully",
+  );
   try {
     await app.close();
     await closeRedisClient(redisClient);
