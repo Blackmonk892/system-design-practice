@@ -61,7 +61,7 @@ export class LeakyBucket {
 
     const leaked = [];
 
-    while (this.queue.length > 0 && availableLeakBudget + EPSILON > 0) {
+    while (this.queue.length > 0 && availableLeakBudget > EPSILON) {
       const head = this.queue[0];
 
       if (availableLeakBudget + EPSILON >= head.remainingCost) {
@@ -80,12 +80,11 @@ export class LeakyBucket {
         head.remainingCost -= availableLeakBudget;
         this.queuedUnits = Math.max(0, this.queuedUnits - availableLeakBudget);
         availableLeakBudget = 0;
+        break;
       }
     }
 
-    if (this.queue.length === 0) {
-      this.queuedUnits = 0;
-    } else if (this.queuedUnits <= EPSILON) {
+    if (this.queue.length === 0 || this.queuedUnits <= EPSILON) {
       this.queuedUnits = 0;
     }
 

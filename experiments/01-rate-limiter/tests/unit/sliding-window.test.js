@@ -76,16 +76,16 @@ describe("SlidingWindowCounter (approximate)", () => {
       clock: clock.now,
     });
 
-    // Put 8 units in window [60s, 120s)
+    // Put 8 units in window [60s, 120s); after 8 advances of 1000ms, clock is at 68s
     for (let i = 0; i < 8; i += 1) {
       expect(limiter.consume(1).allowed).toBe(true);
-      clock.advanceMs(1000); // up to 67s
+      clock.advanceMs(1000);
     }
 
-    // Move to 135s -> 15s into new window [120s, 180s).
+    // Move from 68s to 135s (+67_000ms) -> 15s into new window [120s, 180s).
     // currWeight = 15/60 = 0.25 -> prevWeight = 0.75.
     // Estimated load from previous window = 8 * 0.75 = 6.0.
-    clock.advanceMs(68_000);
+    clock.advanceMs(67_000);
     const peek = limiter.peek();
     expect(peek.estimatedUnits).toBeCloseTo(6, 5);
     expect(peek.remaining).toBeCloseTo(4, 5);
