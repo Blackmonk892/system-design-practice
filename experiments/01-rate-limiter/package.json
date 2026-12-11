@@ -15,6 +15,7 @@
     "vitest": "^3.0.0"
   },
   "dependencies": {
-    "fastify": "^5.12.9"
+    "fastify": "^5.12.9",
+    "ioredis": "^6.1.1"
   }
 }

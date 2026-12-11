@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rate Limiter Visual Lab</title>
+    <style>
+      :root {
+        --bg: #0b0e14;
+        --panel: #131822;
+        --border: #232c3d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --ok: #2ea043;
+        --warn: #d29922;
+        --err: #f85149;
+        --accent: #58a6ff;
+      }
+      * {
+        box-sizing: border-box;
+        font-family:
+          system-ui,
+          -apple-system,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 20px;
+        background: var(--bg);
+        color: var(--text);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 1.35rem;
+      }
+      p.sub {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        padding: 14px;
+        border-radius: 8px;
+        margin-bottom: 16px;
+      }
+      select,
+      input,
+      button {
+        background: #0d1117;
+        color: var(--text);
+        border: 1px solid var(--border);
+        padding: 8px 12px;
+        border-radius: 6px;
+        font-size: 0.9rem;
+      }
+      button {
+        cursor: pointer;
+        font-weight: 600;
+        background: #1f6feb;
+        border-color: #388bfd;
+      }
+      button:hover {
+        filter: brightness(1.1);
+      }
+      button.secondary {
+        background: #21262d;
+        border-color: var(--border);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px;
+      }
+      .card .label {
+        font-size: 0.8rem;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+      .card .val {
+        font-size: 1.6rem;
+        font-weight: 700;
+        margin-top: 4px;
+      }
+      .timeline {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px;
+        min-height: 170px;
+      }
+      .bars {
+        display: flex;
+        align-items: flex-end;
+        gap: 4px;
+        height: 120px;
+        padding-top: 12px;
+        overflow-x: auto;
+        border-bottom: 1px solid var(--border);
+      }
+      .bar {
+        width: 14px;
+        min-width: 14px;
+        border-radius: 3px 3px 0 0;
+        transition: height 0.15s;
+        position: relative;
+      }
+      .bar.ok {
+        background: var(--ok);
+      }
+      .bar.err {
+        background: var(--err);
+      }
+      .legend {
+        display: flex;
+        gap: 16px;
+        margin-top: 10px;
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+      .dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 16px;
+        font-size: 0.85rem;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px;
+        border-bottom: 1px solid var(--border);
+      }
+      th {
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Distributed Rate Limiter — Live Algorithm Visual Lab</h1>
+    <p class="sub">
+      Fire single requests or concurrent bursts against your real Fastify
+      endpoints and compare how each algorithm reacts.
+    </p>
+
+    <div class="controls">
+      <label
+        >Algorithm:
+        <select id="algo">
+          <option value="token-bucket">
+            token-bucket (burst + steady refill)
+          </option>
+          <option value="leaky-bucket">
+            leaky-bucket (FIFO queue + steady drain)
+          </option>
+          <option value="sliding-window-log">
+            sliding-window-log (exact timestamps)
+          </option>
+          <option value="sliding-window-counter">
+            sliding-window-counter (2-bucket approx)
+          </option>
+        </select>
+      </label>
+      <label
+        >Endpoint:
+        <select id="endpoint">
+          <option value="GET:/api/resource">GET /api/resource (cost: 1)</option>
+          <option value="POST:/api/expensive">
+            POST /api/expensive (cost: 5)
+          </option>
+        </select>
+      </label>
+      <label
+        >Client Key:
+        <input id="apiKey" value="visual-lab-key-01" />
+      </label>
+      <button onclick="sendSingle()">Send 1 Request</button>
+      <button onclick="sendBurst(15)">Fire Burst (15 Concurrent)</button>
+      <button class="secondary" onclick="compareAll()">
+        Compare All 4 Algorithms (15 Burst Each)
+      </button>
+      <button class="secondary" onclick="clearStats()">Clear</button>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Total Sent</div>
+        <div class="val" id="statTotal">0</div>
+      </div>
+      <div class="card">
+        <div class="label">Allowed (200 OK)</div>
+        <div class="val" style="color: var(--ok)" id="statOk">0</div>
+      </div>
+      <div class="card">
+        <div class="label">Rejected (429)</div>
+        <div class="val" style="color: var(--err)" id="statErr">0</div>
+      </div>
+      <div class="card">
+        <div class="label">Remaining Quota</div>
+        <div class="val" style="color: var(--accent)" id="statRem">-</div>
+      </div>
+    </div>
+
+    <div class="timeline">
+      <div style="font-weight: 600; font-size: 0.9rem">
+        Request Stream (Bar Height = Response Latency, Color = 200 vs 429)
+      </div>
+      <div class="bars" id="bars"></div>
+      <div class="legend">
+        <span
+          ><span class="dot" style="background: var(--ok)"></span>200
+          Allowed</span
+        >
+        <span
+          ><span class="dot" style="background: var(--err)"></span>429
+          Throttled</span
+        >
+      </div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Algorithm</th>
+          <th>Burst Sent</th>
+          <th>Allowed (200)</th>
+          <th>Rejected (429)</th>
+          <th>Avg Latency (ms)</th>
+          <th>Queue Wait / Retry-After</th>
+        </tr>
+      </thead>
+      <tbody id="compareBody"></tbody>
+    </table>
+
+    <script>
+      let total = 0,
+        ok = 0,
+        err = 0;
+
+      function updateCards(rem) {
+        document.getElementById("statTotal").textContent = total;
+        document.getElementById("statOk").textContent = ok;
+        document.getElementById("statErr").textContent = err;
+        if (rem !== null && rem !== undefined) {
+          document.getElementById("statRem").textContent = rem;
+        }
+      }
+
+      function addBar(status, latencyMs, title) {
+        const bars = document.getElementById("bars");
+        const div = document.createElement("div");
+        div.className = "bar " + (status === 200 ? "ok" : "err");
+        const height = Math.min(115, Math.max(14, Math.round(latencyMs * 4)));
+        div.style.height = height + "px";
+        div.title = title;
+        bars.appendChild(div);
+        if (bars.children.length > 80) bars.removeChild(bars.firstChild);
+      }
+
+      async function fireRequest(algo, endpointSpec, key) {
+        const [method, url] = endpointSpec.split(":");
+        const t0 = performance.now();
+        const res = await fetch(url, {
+          method,
+          headers: {
+            "x-algorithm": algo,
+            "x-api-key": key,
+          },
+        });
+        const latencyMs = performance.now() - t0;
+        const rem = res.headers.get("X-RateLimit-Remaining");
+        const retryAfter = res.headers.get("Retry-After");
+        const queueWait = res.headers.get("X-Queue-Wait-Seconds");
+
+        total += 1;
+        if (res.status === 200) ok += 1;
+        else err += 1;
+
+        updateCards(rem);
+        addBar(
+          res.status,
+          latencyMs,
+          `${algo} | HTTP ${res.status} | ${latencyMs.toFixed(1)}ms | Rem: ${rem}`,
+        );
+        return { status: res.status, latencyMs, rem, retryAfter, queueWait };
+      }
+
+      async function sendSingle() {
+        const algo = document.getElementById("algo").value;
+        const ep = document.getElementById("endpoint").value;
+        const key = document.getElementById("apiKey").value;
+        await fireRequest(algo, ep, key);
+      }
+
+      async function sendBurst(count) {
+        const algo = document.getElementById("algo").value;
+        const ep = document.getElementById("endpoint").value;
+        const key = document.getElementById("apiKey").value;
+        const batch = Array.from({ length: count }, () =>
+          fireRequest(algo, ep, key),
+        );
+        await Promise.all(batch);
+      }
+
+      async function compareAll() {
+        const algos = [
+          "token-bucket",
+          "leaky-bucket",
+          "sliding-window-log",
+          "sliding-window-counter",
+        ];
+        const ep = document.getElementById("endpoint").value;
+        const runId = Date.now();
+        const tbody = document.getElementById("compareBody");
+
+        for (const algo of algos) {
+          const key = `compare-${algo}-${runId}`;
+          const results = await Promise.all(
+            Array.from({ length: 15 }, () => fireRequest(algo, ep, key)),
+          );
+          const okCount = results.filter((r) => r.status === 200).length;
+          const errCount = results.filter((r) => r.status === 429).length;
+          const avgMs = (
+            results.reduce((s, r) => s + r.latencyMs, 0) / results.length
+          ).toFixed(2);
+          const maxQueue = Math.max(
+            0,
+            ...results.map((r) => Number(r.queueWait || 0)),
+          );
+          const maxRetry = Math.max(
+            0,
+            ...results.map((r) => Number(r.retryAfter || 0)),
+          );
+
+          const row = document.createElement("tr");
+          row.innerHTML = `
+          <td><strong>${algo}</strong></td>
+          <td>15</td>
+          <td style="color:var(--ok)">${okCount}</td>
+          <td style="color:var(--err)">${errCount}</td>
+          <td>${avgMs} ms</td>
+          <td>${maxQueue > 0 ? `Max queue wait: ${maxQueue}s` : `Retry-After: ${maxRetry}s`}</td>
+        `;
+          tbody.appendChild(row);
+        }
+      }
+
+      function clearStats() {
+        total = 0;
+        ok = 0;
+        err = 0;
+        updateCards("-");
+        document.getElementById("bars").innerHTML = "";
+        document.getElementById("compareBody").innerHTML = "";
+      }
+    </script>
+  </body>
+</html>

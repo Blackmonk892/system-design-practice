@@ -1,9 +1,21 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
 import Fastify from "fastify";
 import { createLimiterRegistry } from "../middleware/limiter-registry.js";
+import { createRedisLimiterRegistry } from "../redis/redis-limiter-registry.js";
+import { checkRedisHealth } from "../redis/client.js";
 import { createRateLimitHook } from "../middleware/rate-limit-hook.js";
 import { extractClientIdentity } from "../identity/extract-identity.js";
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const labHtml = readFileSync(join(__dirname, "lab-ui.html"), "utf8");
+
 export function buildApp({
+  backend = "memory",
+  redisClient = null,
+  keyPrefix = "rl:v1",
   capacity = 10,
   refillRate = 2,
   windowMs = 5000,
@@ -15,12 +27,16 @@ export function buildApp({
 } = {}) {
   const app = Fastify({ logger });
 
-  const limiterRegistry = createLimiterRegistry({
-    capacity,
-    refillRate,
-    windowMs,
-    clock,
-  });
+  const limiterRegistry =
+    backend === "redis"
+      ? createRedisLimiterRegistry({
+          redisClient,
+          keyPrefix,
+          capacity,
+          refillRate,
+          windowMs,
+        })
+      : createLimiterRegistry({ capacity, refillRate, windowMs, clock });
 
   app.addHook(
     "preHandler",
@@ -32,11 +48,40 @@ export function buildApp({
     }),
   );
 
-  app.get("/health", { config: { rateLimitCost: 0 } }, async () => ({
-    status: "ok",
-    supportedAlgorithms: limiterRegistry.supportedAlgorithms,
-    timestamp: new Date(clock()).toISOString(),
-  }));
+  app.get("/lab", { config: { rateLimitCost: 0 } }, async (_request, reply) => {
+    return reply.type("text/html; charset=utf-8").send(labHtml);
+  });
+
+  app.get(
+    "/health",
+    { config: { rateLimitCost: 0 } },
+    async (_request, reply) => {
+      if (backend === "redis") {
+        try {
+          const redisHealth = await checkRedisHealth(redisClient);
+          return {
+            status: redisHealth.healthy ? "ok" : "degraded",
+            backend: "redis",
+            redis: redisHealth,
+            supportedAlgorithms: limiterRegistry.supportedAlgorithms,
+          };
+        } catch (err) {
+          return reply.code(503).send({
+            status: "degraded",
+            backend: "redis",
+            error: err.message,
+          });
+        }
+      }
+
+      return {
+        status: "ok",
+        backend: "memory",
+        supportedAlgorithms: limiterRegistry.supportedAlgorithms,
+        timestamp: new Date(clock()).toISOString(),
+      };
+    },
+  );
 
   app.get(
     "/api/resource",
@@ -44,6 +89,7 @@ export function buildApp({
     async (request) => ({
       ok: true,
       endpoint: "/api/resource",
+      backend,
       algorithm: request.limiterAlgorithm,
       cost: 1,
       identity: request.clientIdentity.label,
@@ -56,6 +102,7 @@ export function buildApp({
     async (request) => ({
       ok: true,
       endpoint: "/api/expensive",
+      backend,
       algorithm: request.limiterAlgorithm,
       cost: 5,
       identity: request.clientIdentity.label,
@@ -74,18 +121,17 @@ export function buildApp({
           .toLowerCase();
         const limiter = limiterRegistry.get(requestedAlgo);
         if (!limiter) {
-          return reply
-            .code(400)
-            .send({
-              error: "Bad Request",
-              message: `Unsupported algorithm "${requestedAlgo}"`,
-            });
+          return reply.code(400).send({
+            error: "Bad Request",
+            message: `Unsupported algorithm "${requestedAlgo}"`,
+          });
         }
 
         try {
           const identity = extractClientIdentity(request, { trustedProxies });
-          const state = limiter.peek(`${requestedAlgo}:${identity.key}`);
+          const state = await limiter.peek(`${requestedAlgo}:${identity.key}`);
           return {
+            backend,
             algorithm: requestedAlgo,
             identity: identity.label,
             identityType: identity.type,

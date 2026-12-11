@@ -22,7 +22,7 @@ export function createRateLimitHook({
     if (!limiter) {
       return reply.code(400).send({
         error: "Bad Request",
-        message: `Unsupported algorithm "${requestedAlgo}". Supported: ${limiterRegistry.supportedAlgorithms.join(", ")}`,
+        message: `Unsupported algorithm "${requestedAlgo}" for backend "${limiterRegistry.backend || "memory"}". Supported: ${limiterRegistry.supportedAlgorithms.join(", ")}`,
       });
     }
 
@@ -40,13 +40,15 @@ export function createRateLimitHook({
     request.limiterAlgorithm = requestedAlgo;
 
     const scopedKey = `${requestedAlgo}:${identity.key}`;
-    const decision = limiter.consume(scopedKey, routeCost);
-    const state = limiter.peek(scopedKey);
+    const decision = await limiter.consume(scopedKey, routeCost);
 
     const remainingWhole = Math.max(0, Math.floor(decision.remaining));
+    const resetWindowMs =
+      decision.resetWindowMs ?? (await limiter.peek(scopedKey)).resetWindowMs;
     const resetEpochSeconds =
-      Math.floor(Date.now() / 1000) + Math.ceil(state.resetWindowMs / 1000);
+      Math.floor(Date.now() / 1000) + Math.ceil(resetWindowMs / 1000);
 
+    reply.header("X-RateLimit-Backend", limiterRegistry.backend || "memory");
     reply.header("X-RateLimit-Algorithm", requestedAlgo);
     reply.header("X-RateLimit-Limit", String(decision.limit));
     reply.header("X-RateLimit-Remaining", String(remainingWhole));
@@ -65,6 +67,7 @@ export function createRateLimitHook({
 
       return reply.code(429).send({
         error: "Too Many Requests",
+        backend: limiterRegistry.backend || "memory",
         algorithm: requestedAlgo,
         message: `Rate limit exceeded. Retry after ${decision.retryAfterSeconds} second(s).`,
         retryAfterSeconds: decision.retryAfterSeconds,
